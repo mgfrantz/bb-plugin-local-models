@@ -10,7 +10,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "local-models",
     title: "Local Models",
-    icon: "Server",
+    icon: "local-models/chip",
     path: "local-models",
     component: LocalModelsPage,
     headerContent: LocalModelsHeaderControls,

@@ -226,7 +226,7 @@ export function LocalModelsPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <Icon name="Server" className="size-4 text-muted-foreground" />
+                  <Icon name="local-models/chip" className="size-4 text-muted-foreground" />
                   Running Local Models
                 </CardTitle>
                 <CardDescription className="mt-1">
