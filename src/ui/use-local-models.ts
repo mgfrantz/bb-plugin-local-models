@@ -40,7 +40,8 @@ export function useLocalModelsState() {
     async (input: ApplyInput = {}): Promise<ApplyResponse | null> => {
       setBusy(true);
       try {
-        const res = await rpc.call("models_apply", input);
+        const cleanInput = JSON.parse(JSON.stringify(input)) as ApplyInput;
+        const res = await rpc.call("models_apply", cleanInput);
         setState(res.state);
         setError(null);
         return res;
@@ -58,7 +59,8 @@ export function useLocalModelsState() {
     async (config: PluginConfig): Promise<LocalModelsState | null> => {
       setBusy(true);
       try {
-        const next = await rpc.call("config_save", config);
+        const cleanConfig = JSON.parse(JSON.stringify(config)) as PluginConfig;
+        const next = await rpc.call("config_save", cleanConfig);
         setState(next);
         setError(null);
         return next;

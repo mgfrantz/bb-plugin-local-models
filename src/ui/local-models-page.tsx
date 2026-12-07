@@ -69,7 +69,7 @@ export function LocalModelsHeaderControls() {
         onClick={() => void refresh()}
       >
         <Icon
-          name="RefreshCw"
+          name="RotateCw"
           className={cn("size-3.5", loading && "animate-spin")}
         />
         Refresh
@@ -226,7 +226,7 @@ export function LocalModelsPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <Icon name="Cpu" className="size-4 text-muted-foreground" />
+                  <Icon name="Server" className="size-4 text-muted-foreground" />
                   Running Local Models
                 </CardTitle>
                 <CardDescription className="mt-1">
@@ -245,7 +245,7 @@ export function LocalModelsPage() {
                   onClick={() => void refresh()}
                 >
                   <Icon
-                    name="RefreshCw"
+                    name="RotateCw"
                     className={cn("size-3.5", loading && "animate-spin")}
                   />
                   Refresh
@@ -629,7 +629,7 @@ export function LocalModelsPage() {
                       }
                       onClick={() => void handleApply({ agentIds: [agent.id] })}
                     >
-                      <Icon name="RefreshCw" className="size-3.5" />
+                      <Icon name="RotateCw" className="size-3.5" />
                       {agent.inSync ? "Re-sync" : "Sync"}
                     </Button>
                   </div>

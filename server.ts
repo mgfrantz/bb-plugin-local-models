@@ -30,6 +30,14 @@ export type {
 const CONFIG_KEY = "config";
 const STATE_CHANGED_CHANNEL = "local-models-changed";
 
+/**
+ * BB's RPC boundary rejects object properties whose value is literally `undefined`.
+ * Recursively omit `undefined` keys so every RPC return value is a strict JSON value.
+ */
+function toStrictJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 function parseFlagValues(argv: string[], flag: string): string[] {
   const values: string[] = [];
   for (let i = 0; i < argv.length; i += 1) {
@@ -85,7 +93,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     state_get: async () => {
       const config = await readConfig();
-      return await collectState(config);
+      return toStrictJson(await collectState(config));
     },
 
     models_apply: async (input) => {
@@ -95,12 +103,12 @@ export default async function plugin(bb: BbPluginApi) {
         updatedAt: Date.now(),
         outOfSyncCount: response.state.outOfSyncCount,
       });
-      return response;
+      return toStrictJson(response);
     },
 
     config_save: async (input) => {
       const saved = await writeConfig(input);
-      return await collectState(saved);
+      return toStrictJson(await collectState(saved));
     },
   });
 

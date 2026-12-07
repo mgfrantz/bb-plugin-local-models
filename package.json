@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-local-models",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -22,7 +22,7 @@
     "name": "Local Models",
     "description": "Discover running local OpenAI-compatible models and sync them to OpenCode, Pi, and OMP in one click.",
     "branding": {
-      "icon": "Cpu"
+      "icon": "Server"
     },
     "server": "./server.ts",
     "app": "./app.tsx",
