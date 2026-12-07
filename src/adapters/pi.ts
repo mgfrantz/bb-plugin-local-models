@@ -1,0 +1,202 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type {
+  ConfiguredModelSummary,
+  DiscoveredModel,
+  EndpointConfig,
+} from "../contract.js";
+import { canonicalConfigBaseUrl, urlsMatch } from "../url.js";
+import {
+  expandHomePath,
+  isNotFoundError,
+  isPlainObject,
+  readOptionalNumber,
+  writeFileAtomic,
+  type AdapterEndpointRead,
+  type AdapterReadResult,
+  type AdapterWriteResult,
+  type AgentConfigAdapter,
+} from "./types.js";
+
+function extractPiBaseUrl(providerObj: Record<string, unknown>): string | undefined {
+  const candidate = providerObj.baseUrl ?? providerObj.baseURL;
+  return typeof candidate === "string" ? candidate : undefined;
+}
+
+function findMatchingProviderKey(
+  providers: Record<string, unknown>,
+  endpoint: EndpointConfig,
+): string | undefined {
+  for (const [key, value] of Object.entries(providers)) {
+    if (!isPlainObject(value)) continue;
+    if (urlsMatch(extractPiBaseUrl(value), endpoint.baseUrl)) {
+      return key;
+    }
+  }
+  return undefined;
+}
+
+function readProviderModels(
+  providerKey: string,
+  providerObj: Record<string, unknown>,
+): ConfiguredModelSummary[] {
+  const baseUrl = extractPiBaseUrl(providerObj);
+  if (!Array.isArray(providerObj.models)) return [];
+
+  const result: ConfiguredModelSummary[] = [];
+  for (const entry of providerObj.models) {
+    if (!isPlainObject(entry) || typeof entry.id !== "string") continue;
+    result.push({
+      id: entry.id,
+      name: typeof entry.name === "string" ? entry.name : undefined,
+      contextWindow: readOptionalNumber(entry.contextWindow),
+      maxTokens: readOptionalNumber(entry.maxTokens),
+      providerKey,
+      baseUrl,
+    });
+  }
+  return result;
+}
+
+export const piAdapter: AgentConfigAdapter = {
+  id: "pi",
+  name: "Pi",
+  description: "Syncs OpenAI-compatible local models in ~/.pi/agent/models.json.",
+
+  defaultConfigPath() {
+    return join(homedir(), ".pi", "agent", "models.json");
+  },
+
+  async readState(
+    configPath: string,
+    endpoints: EndpointConfig[],
+  ): Promise<AdapterReadResult> {
+    const resolvedPath = expandHomePath(configPath);
+    const byEndpoint = new Map<string, AdapterEndpointRead>();
+
+    let parsed: Record<string, unknown>;
+    try {
+      const raw = await readFile(resolvedPath, "utf8");
+      const json: unknown = JSON.parse(raw);
+      if (!isPlainObject(json)) {
+        return {
+          exists: true,
+          error: "models.json root must be a JSON object",
+          byEndpoint,
+        };
+      }
+      parsed = json;
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        for (const endpoint of endpoints) {
+          byEndpoint.set(endpoint.id, {
+            endpointId: endpoint.id,
+            effectiveProviderKey: endpoint.defaultProviderKey || "local",
+            configuredModels: [],
+          });
+        }
+        return { exists: false, byEndpoint };
+      }
+      return {
+        exists: true,
+        error: error instanceof Error ? error.message : String(error),
+        byEndpoint,
+      };
+    }
+
+    const providers = isPlainObject(parsed.providers) ? parsed.providers : {};
+
+    for (const endpoint of endpoints) {
+      const matchedKey = findMatchingProviderKey(providers, endpoint);
+      const effectiveKey = matchedKey ?? (endpoint.defaultProviderKey || "local");
+      const providerNode = matchedKey ? providers[matchedKey] : undefined;
+      const configuredModels = isPlainObject(providerNode)
+        ? readProviderModels(matchedKey!, providerNode)
+        : [];
+
+      byEndpoint.set(endpoint.id, {
+        endpointId: endpoint.id,
+        matchedProviderKey: matchedKey,
+        effectiveProviderKey: effectiveKey,
+        configuredModels,
+      });
+    }
+
+    return { exists: true, byEndpoint };
+  },
+
+  async applyModels(
+    configPath: string,
+    endpoint: EndpointConfig,
+    models: DiscoveredModel[],
+  ): Promise<AdapterWriteResult> {
+    const resolvedPath = expandHomePath(configPath);
+    let root: Record<string, unknown> = {
+      $schema: "https://pi.dev/schemas/models.schema.json",
+    };
+
+    try {
+      const raw = await readFile(resolvedPath, "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (!isPlainObject(parsed)) {
+        throw new Error("models.json root must be a JSON object");
+      }
+      root = parsed;
+    } catch (error) {
+      if (!isNotFoundError(error)) {
+        throw error;
+      }
+    }
+
+    const providers: Record<string, unknown> = isPlainObject(root.providers)
+      ? { ...root.providers }
+      : {};
+
+    const matchedKey = findMatchingProviderKey(providers, endpoint);
+    const providerKey = matchedKey ?? (endpoint.defaultProviderKey || "local");
+    const existingProvider = isPlainObject(providers[providerKey])
+      ? { ...(providers[providerKey] as Record<string, unknown>) }
+      : {};
+
+    const piModels = models.map((model) => ({
+      id: model.id,
+      name: model.displayName,
+      reasoning: model.reasoning,
+      input: [...model.input],
+      contextWindow: model.contextWindow,
+      maxTokens: model.maxTokens,
+    }));
+
+    providers[providerKey] = {
+      name:
+        typeof existingProvider.name === "string"
+          ? existingProvider.name
+          : endpoint.name,
+      baseUrl:
+        typeof existingProvider.baseUrl === "string"
+          ? existingProvider.baseUrl
+          : canonicalConfigBaseUrl(endpoint.baseUrl),
+      api:
+        typeof existingProvider.api === "string"
+          ? existingProvider.api
+          : "openai-completions",
+      apiKey:
+        typeof existingProvider.apiKey === "string"
+          ? existingProvider.apiKey
+          : endpoint.apiKey && endpoint.apiKey.trim() !== ""
+            ? endpoint.apiKey.trim()
+            : "local",
+      ...existingProvider,
+      models: piModels,
+    };
+
+    root.providers = providers;
+    await writeFileAtomic(resolvedPath, `${JSON.stringify(root, null, 2)}\n`);
+
+    return {
+      providerKey,
+      writtenModels: models.map((m) => m.id),
+    };
+  },
+};

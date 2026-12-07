@@ -1,0 +1,39 @@
+# bb-plugin-local-models
+
+Discover running local OpenAI-compatible models (default `http://127.0.0.1:8000/v1`) and sync them across **OpenCode**, **Pi**, and **OMP** configs in a single click from BB's left sidebar or via CLI.
+
+## Features
+
+- **Left sidebar panel (`Local Models`)**: Inspect running models across one or more configurable local endpoints (SGLang, vLLM, llama.cpp, LM Studio, Ollama, etc.) and sync all enabled agents with one click.
+- **Out-of-sync badge**: Highlights when any enabled agent config still points to a stale model.
+- **Non-destructive URL matching**: Automatically finds whichever provider entry in each agent config already points to your endpoint URL (e.g. `tensorfold` in OpenCode, `qwen-local` in Pi/OMP) and replaces only that provider's `models` list. All other providers, policies, and schemas are preserved.
+- **Atomic writes**: Config files are written via temp file + rename so configs are never half-written.
+- **Per-model overrides & defaults**: Automatically picks up `max_model_len` / `context_length` / `meta.n_ctx_train` from `/v1/models`, with inline tuning for display name, context window, max output tokens, reasoning, vision, and tool calling.
+- **CLI**: `bb local-models status`, `bb local-models sync`, `bb local-models endpoints`, `bb local-models add-endpoint`, `bb local-models remove-endpoint`.
+
+## Installation
+
+```sh
+bb plugin install https://github.com/mgfrantz/bb-plugin-local-models
+```
+
+Or with semver tracking:
+
+```sh
+bb plugin install git:https://github.com/mgfrantz/bb-plugin-local-models.git@^0.1.0
+```
+
+## Adding Another Agent Adapter
+
+Adapters live in `src/adapters/` and implement `AgentConfigAdapter` from `src/adapters/types.ts`:
+
+1. Create `src/adapters/<agent>.ts` implementing `id`, `name`, `description`, `defaultConfigPath()`, `readState()`, and `applyModels()`.
+2. Register the adapter in `src/adapters/registry.ts`.
+
+## Development
+
+```sh
+npm run typecheck
+npm test
+npm run build
+```
