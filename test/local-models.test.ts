@@ -7,9 +7,10 @@ import { ompAdapter } from "../src/adapters/omp.js";
 import { opencodeAdapter } from "../src/adapters/opencode.js";
 import { piAdapter } from "../src/adapters/pi.js";
 import { DEFAULT_PLUGIN_CONFIG, type PluginConfig } from "../src/contract.js";
-import { formatDisplayName, parseDiscoveredModels } from "../src/discovery.js";
+import { formatDisplayName, parseDiscoveredModels, probeEndpoint } from "../src/discovery.js";
 import { applyModelsToAgents, collectState } from "../src/sync.js";
 import {
+  buildLmStudioProbeUrl,
   buildModelsProbeUrl,
   canonicalConfigBaseUrl,
   normalizeBaseUrl,
@@ -43,6 +44,15 @@ describe("URL helpers", () => {
     expect(buildModelsProbeUrl("http://127.0.0.1:8000")).toBe("http://127.0.0.1:8000/v1/models");
     expect(canonicalConfigBaseUrl("http://127.0.0.1:8000")).toBe("http://127.0.0.1:8000/v1");
     expect(canonicalConfigBaseUrl("http://127.0.0.1:8000/v1/")).toBe("http://127.0.0.1:8000/v1");
+    expect(buildLmStudioProbeUrl("http://127.0.0.1:1234/v1")).toBe(
+      "http://127.0.0.1:1234/api/v0/models",
+    );
+    expect(buildLmStudioProbeUrl("http://127.0.0.1:1234/v1/models")).toBe(
+      "http://127.0.0.1:1234/api/v0/models",
+    );
+    expect(buildLmStudioProbeUrl("http://127.0.0.1:1234")).toBe(
+      "http://127.0.0.1:1234/api/v0/models",
+    );
   });
 });
 
@@ -90,6 +100,134 @@ describe("Model discovery parsing", () => {
     expect(models[0]?.contextWindow).toBe(8192);
     expect(models[0]?.maxTokens).toBe(4096);
     expect(formatDisplayName("org/MyModel")).toBe("MyModel (local)");
+  });
+});
+
+describe("LM Studio native API enrichment", () => {
+  const lmStudioEndpoint = {
+    ...DEFAULT_PLUGIN_CONFIG.endpoints[0]!,
+    id: "lmstudio",
+    baseUrl: "http://127.0.0.1:1234/v1",
+  };
+
+  function makeLmStudioFetch(): typeof fetch {
+    return async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/v1/models")) {
+        // LM Studio's OpenAI-compatible endpoint is sparse: no context metadata.
+        return new Response(
+          JSON.stringify({
+            object: "list",
+            data: [
+              { id: "qwen2.5-7b-instruct", object: "model", owned_by: "organization_owner" },
+              { id: "text-embedding-nomic-embed-text-v1.5", object: "model" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v0/models")) {
+        // Native REST API: rich metadata, including effective context lengths.
+        return new Response(
+          JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "qwen2.5-7b-instruct",
+                object: "model",
+                type: "llm",
+                state: "loaded",
+                max_context_length: 32768,
+                loaded_context_length: 16384,
+              },
+              {
+                id: "text-embedding-nomic-embed-text-v1.5",
+                object: "model",
+                type: "embeddings",
+                state: "not-loaded",
+                max_context_length: 2048,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+  }
+
+  it("fills context from loaded_context_length and drops embedding models", async () => {
+    const status = await probeEndpoint(lmStudioEndpoint, DEFAULT_PLUGIN_CONFIG.modelDefaults, {
+      fetchImpl: makeLmStudioFetch(),
+    });
+
+    expect(status.online).toBe(true);
+    expect(status.error).toBeUndefined();
+    // Embedding models are useless in agent configs and must not be synced.
+    expect(status.models.map((m) => m.id)).toEqual(["qwen2.5-7b-instruct"]);
+    expect(status.models[0]).toMatchObject({
+      contextWindow: 16384,
+      maxTokens: 8192,
+      contextFromApi: true,
+    });
+  });
+
+  it("falls back to max_context_length when the model is not loaded", async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/v1/models")) {
+        return new Response(JSON.stringify({ data: [{ id: "llama-3-8b" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          data: [{ id: "llama-3-8b", type: "llm", state: "not-loaded", max_context_length: 131072 }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const status = await probeEndpoint(lmStudioEndpoint, DEFAULT_PLUGIN_CONFIG.modelDefaults, {
+      fetchImpl,
+    });
+
+    expect(status.models[0]).toMatchObject({
+      contextWindow: 131072,
+      maxTokens: 32768,
+      contextFromApi: true,
+    });
+  });
+
+  it("keeps OpenAI-compatible results untouched when the native endpoint is missing", async () => {
+    const endpoint = {
+      ...lmStudioEndpoint,
+      apiKey: undefined,
+    };
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.endsWith("/v1/models")) {
+        return new Response(JSON.stringify({ data: [{ id: "some-model" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const status = await probeEndpoint(endpoint, DEFAULT_PLUGIN_CONFIG.modelDefaults, {
+      fetchImpl,
+    });
+
+    expect(status.online).toBe(true);
+    expect(status.error).toBeUndefined();
+    expect(status.models).toHaveLength(1);
+    expect(status.models[0]).toMatchObject({
+      id: "some-model",
+      contextWindow: 65536,
+      contextFromApi: false,
+    });
   });
 });
 

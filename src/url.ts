@@ -40,6 +40,23 @@ export function buildModelsProbeUrl(baseUrl: string): string {
 }
 
 /**
+ * Resolve the native LM Studio REST probe URL for an endpoint.
+ * LM Studio serves richer model metadata (context lengths, quantization,
+ * loaded state) at `<server>/api/v0/models`, outside the OpenAI-compatible
+ * `/v1` prefix. Unknown paths on non-LM Studio servers simply 404.
+ */
+export function buildLmStudioProbeUrl(baseUrl: string): string {
+  let trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (trimmed.endsWith("/models")) {
+    trimmed = trimmed.slice(0, -"/models".length).replace(/\/+$/, "");
+  }
+  if (trimmed.endsWith("/v1")) {
+    trimmed = trimmed.slice(0, -"/v1".length).replace(/\/+$/, "");
+  }
+  return `${trimmed}/api/v0/models`;
+}
+
+/**
  * Ensure a clean baseUrl string for writing into agent configs (preserves user's
  * host spelling, strips trailing slash, ensures `/v1` if no path was provided).
  */
