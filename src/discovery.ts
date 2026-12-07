@@ -4,7 +4,7 @@ import type {
   EndpointStatus,
   ModelDefaults,
 } from "./contract.js";
-import { buildModelsProbeUrl, canonicalConfigBaseUrl } from "./url.js";
+import { buildLmStudioProbeUrl, buildModelsProbeUrl, canonicalConfigBaseUrl } from "./url.js";
 
 interface RawOpenAiModel {
   id?: unknown;
@@ -13,6 +13,10 @@ interface RawOpenAiModel {
   context_length?: unknown;
   context_window?: unknown;
   max_context_length?: unknown;
+  /** LM Studio native API: context actually configured for the loaded instance. */
+  loaded_context_length?: unknown;
+  /** LM Studio native API: "llm" | "embeddings" | ... */
+  type?: unknown;
   meta?: {
     n_ctx_train?: unknown;
     n_ctx?: unknown;
@@ -48,10 +52,15 @@ function extractContextWindow(raw: RawOpenAiModel): number | undefined {
     readPositiveInt(raw.max_model_len) ??
     readPositiveInt(raw.context_length) ??
     readPositiveInt(raw.context_window) ??
+    readPositiveInt(raw.loaded_context_length) ??
     readPositiveInt(raw.max_context_length) ??
     readPositiveInt(raw.meta?.n_ctx) ??
     readPositiveInt(raw.meta?.n_ctx_train)
   );
+}
+
+function isEmbeddingEntry(raw: RawOpenAiModel): boolean {
+  return raw.type === "embeddings";
 }
 
 export function parseDiscoveredModels(
@@ -80,10 +89,6 @@ export function parseDiscoveredModels(
 
     const apiContext = extractContextWindow(raw);
     const contextWindow = apiContext ?? defaults.defaultContextWindow;
-    const maxTokens = Math.min(
-      defaults.defaultMaxTokens,
-      Math.max(1024, Math.floor(contextWindow / 2)),
-    );
 
     models.push({
       id,
@@ -96,7 +101,7 @@ export function parseDiscoveredModels(
           ? raw.owned_by.trim()
           : undefined,
       contextWindow,
-      maxTokens,
+      maxTokens: buildMaxTokens(contextWindow, defaults),
       reasoning: defaults.reasoning,
       input: [...defaults.input],
       tools: defaults.tools,
@@ -105,6 +110,67 @@ export function parseDiscoveredModels(
   }
 
   return models;
+}
+
+function buildMaxTokens(contextWindow: number, defaults: ModelDefaults): number {
+  return Math.min(
+    defaults.defaultMaxTokens,
+    Math.max(1024, Math.floor(contextWindow / 2)),
+  );
+}
+
+/**
+ * Merge richer metadata from LM Studio's native `/api/v0/models` payload into
+ * models discovered via the sparse OpenAI-compatible `/v1/models` endpoint.
+ * Fills in missing context windows and drops embedding models, which are
+ * useless to sync into agent configs. Returns the input array unchanged when
+ * the native payload is not usable.
+ */
+export function enrichModelsFromNative(
+  models: DiscoveredModel[],
+  nativePayload: unknown,
+  defaults: ModelDefaults,
+): DiscoveredModel[] {
+  const body = (nativePayload ?? {}) as RawModelsPayload;
+  const rawList = Array.isArray(body.data)
+    ? body.data
+    : Array.isArray(body.models)
+      ? body.models
+      : [];
+  if (rawList.length === 0) return models;
+
+  const nativeById = new Map<string, RawOpenAiModel>();
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as RawOpenAiModel;
+    if (typeof raw.id !== "string" || raw.id.trim() === "") continue;
+    nativeById.set(raw.id.trim(), raw);
+  }
+
+  const enriched: DiscoveredModel[] = [];
+  for (const model of models) {
+    const native = nativeById.get(model.id);
+    if (native && isEmbeddingEntry(native)) continue;
+
+    if (model.contextFromApi || !native) {
+      enriched.push(model);
+      continue;
+    }
+
+    const nativeContext = extractContextWindow(native);
+    if (nativeContext === undefined) {
+      enriched.push(model);
+      continue;
+    }
+
+    enriched.push({
+      ...model,
+      contextWindow: nativeContext,
+      maxTokens: buildMaxTokens(nativeContext, defaults),
+      contextFromApi: true,
+    });
+  }
+  return enriched;
 }
 
 export interface ProbeOptions {
@@ -137,33 +203,46 @@ export async function probeEndpoint(
   }
 
   const startedAt = Date.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetchImpl(probeUrl, {
-      method: "GET",
-      headers,
-      signal: controller.signal,
-    });
-    const latencyMs = Date.now() - startedAt;
-
-    if (!response.ok) {
+    const payload = await fetchJson(probeUrl, headers, timeoutMs, fetchImpl);
+    if (payload === undefined) {
       return {
         endpoint,
         online: false,
-        latencyMs,
-        error: `HTTP ${response.status} ${response.statusText}`.trim(),
+        latencyMs: Date.now() - startedAt,
+        error: "Endpoint returned invalid JSON",
         models: [],
       };
     }
 
-    const payload: unknown = await response.json();
-    const models = parseDiscoveredModels(payload, endpoint, defaults);
+    let models = parseDiscoveredModels(payload, endpoint, defaults);
+
+    // LM Studio's OpenAI-compatible `/v1/models` entries carry no context
+    // metadata; fall back to its native `/api/v0/models` endpoint, which
+    // reports context lengths and flags embedding models. Other servers
+    // simply 404 there and the fetch result is ignored.
+    if (models.some((model) => !model.contextFromApi)) {
+      try {
+        const nativePayload = await fetchJson(
+          buildLmStudioProbeUrl(endpoint.baseUrl),
+          headers,
+          timeoutMs,
+          fetchImpl,
+        );
+        if (nativePayload !== undefined) {
+          models = enrichModelsFromNative(models, nativePayload, defaults);
+        }
+      } catch {
+        // Not an LM Studio server (or the native endpoint is unavailable);
+        // keep the OpenAI-compatible results as-is.
+      }
+    }
+
     return {
       endpoint,
       online: true,
-      latencyMs,
+      latencyMs: Date.now() - startedAt,
       models,
     };
   } catch (cause) {
@@ -181,6 +260,34 @@ export async function probeEndpoint(
       error: message,
       models: [],
     };
+  }
+}
+
+async function fetchJson(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<unknown | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+    }
+    return await response.json();
+  } catch (cause) {
+    if (cause instanceof SyntaxError) {
+      // Invalid JSON body — report as an empty payload rather than a
+      // network-level failure.
+      return undefined;
+    }
+    throw cause;
   } finally {
     clearTimeout(timer);
   }

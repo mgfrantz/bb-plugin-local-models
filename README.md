@@ -9,6 +9,7 @@ Discover running local OpenAI-compatible models (default `http://127.0.0.1:8000/
 - **Non-destructive URL matching**: Automatically finds whichever provider entry in each agent config already points to your endpoint URL (e.g. `tensorfold` in OpenCode, `qwen-local` in Pi/OMP) and replaces only that provider's `models` list. All other providers, policies, and schemas are preserved.
 - **Atomic writes**: Config files are written via temp file + rename so configs are never half-written.
 - **Per-model overrides & defaults**: Automatically picks up `max_model_len` / `context_length` / `meta.n_ctx_train` from `/v1/models`, with inline tuning for display name, context window, max output tokens, reasoning, vision, and tool calling.
+- **LM Studio enrichment**: LM Studio's OpenAI-compatible `/v1/models` carries no context metadata, so the probe also consults LM Studio's native `/api/v0/models` endpoint to fill in `loaded_context_length` / `max_context_length` and skip embedding models.
 - **CLI**: `bb local-models status`, `bb local-models sync`, `bb local-models endpoints`, `bb local-models add-endpoint`, `bb local-models remove-endpoint`.
 
 ## Installation
