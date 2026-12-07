@@ -244,7 +244,7 @@ export default async function plugin(bb: BbPluginApi) {
           const baseUrl = canonicalConfigBaseUrl(rawUrl);
           const name = parseSingleFlag(argv, "--name")?.trim() || baseUrl;
           const defaultProviderKey =
-            parseSingleFlag(argv, "--key")?.trim() || "local";
+            parseSingleFlag(argv, "--key")?.trim() || "local-inference";
           const config = await readConfig();
           const id = `ep-${randomUUID().slice(0, 6)}`;
           const nextEndpoint = {

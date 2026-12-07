@@ -34,6 +34,8 @@ function sameModelIdSet(
 function summarizeEndpointSync(
   endpointStatus: EndpointStatus,
   configured: ConfiguredModelSummary[],
+  matchedProviderKey: string | undefined,
+  effectiveProviderKey: string,
 ): { inSync: boolean; syncSummary: string } {
   if (!endpointStatus.endpoint.enabled) {
     return { inSync: true, syncSummary: "Endpoint disabled" };
@@ -47,8 +49,17 @@ function summarizeEndpointSync(
 
   const runningIds = endpointStatus.models.map((m) => m.id);
   const configuredIds = configured.map((m) => m.id);
+  const providerRenameNeeded =
+    matchedProviderKey !== undefined &&
+    matchedProviderKey !== effectiveProviderKey;
 
   if (sameModelIdSet(configured, endpointStatus.models)) {
+    if (providerRenameNeeded) {
+      return {
+        inSync: false,
+        syncSummary: `Rename provider ${matchedProviderKey} → ${effectiveProviderKey}`,
+      };
+    }
     return {
       inSync: true,
       syncSummary: `In sync (${runningIds.join(", ")})`,
@@ -62,9 +73,12 @@ function summarizeEndpointSync(
     };
   }
 
+  const modelDiff = `${configuredIds.join(", ")} → ${runningIds.join(", ")}`;
   return {
     inSync: false,
-    syncSummary: `${configuredIds.join(", ")} → ${runningIds.join(", ")}`,
+    syncSummary: providerRenameNeeded
+      ? `${modelDiff} (provider ${matchedProviderKey} → ${effectiveProviderKey})`
+      : modelDiff,
   };
 }
 
@@ -105,18 +119,21 @@ export async function collectState(
         (epStatus) => {
           const read = readResult.byEndpoint.get(epStatus.endpoint.id);
           const configuredModels = read?.configuredModels ?? [];
+          const effectiveProviderKey =
+            read?.effectiveProviderKey ??
+            (epStatus.endpoint.defaultProviderKey || "local-inference");
           const { inSync, syncSummary } = summarizeEndpointSync(
             epStatus,
             configuredModels,
+            read?.matchedProviderKey,
+            effectiveProviderKey,
           );
           return {
             endpointId: epStatus.endpoint.id,
             endpointName: epStatus.endpoint.name,
             baseUrl: epStatus.endpoint.baseUrl,
             matchedProviderKey: read?.matchedProviderKey,
-            effectiveProviderKey:
-              read?.effectiveProviderKey ??
-              (epStatus.endpoint.defaultProviderKey || "local"),
+            effectiveProviderKey,
             configuredModels,
             inSync,
             syncSummary,

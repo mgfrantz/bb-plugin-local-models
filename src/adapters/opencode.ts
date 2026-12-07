@@ -120,7 +120,7 @@ export const opencodeAdapter: AgentConfigAdapter = {
 
     for (const endpoint of endpoints) {
       const matchedKey = findMatchingProviderKey(providers, endpoint);
-      const effectiveKey = matchedKey ?? (endpoint.defaultProviderKey || "local");
+      const effectiveKey = endpoint.defaultProviderKey || "local-inference";
       const providerNode = matchedKey ? providers[matchedKey] : undefined;
       const configuredModels = isPlainObject(providerNode)
         ? readProviderModels(matchedKey!, providerNode)
@@ -165,18 +165,22 @@ export const opencodeAdapter: AgentConfigAdapter = {
       : {};
 
     const matchedKey = findMatchingProviderKey(providers, endpoint);
-    const providerKey = matchedKey ?? (endpoint.defaultProviderKey || "local");
-    const existingProvider = isPlainObject(providers[providerKey])
-      ? { ...(providers[providerKey] as Record<string, unknown>) }
+    const providerKey = endpoint.defaultProviderKey || "local-inference";
+    const sourceNode =
+      (matchedKey ? providers[matchedKey] : undefined) ?? providers[providerKey];
+    const existingProvider = isPlainObject(sourceNode)
+      ? { ...(sourceNode as Record<string, unknown>) }
       : {};
+
+    if (matchedKey && matchedKey !== providerKey) {
+      delete providers[matchedKey];
+    }
 
     const existingSettings = isPlainObject(existingProvider.settings)
       ? { ...(existingProvider.settings as Record<string, unknown>) }
       : {};
 
-    if (typeof existingSettings.baseURL !== "string" && typeof existingSettings.baseUrl !== "string") {
-      existingSettings.baseURL = canonicalConfigBaseUrl(endpoint.baseUrl);
-    }
+    existingSettings.baseURL = canonicalConfigBaseUrl(endpoint.baseUrl);
 
     const modelsMap: Record<string, unknown> = {};
     for (const model of models) {
@@ -195,15 +199,12 @@ export const opencodeAdapter: AgentConfigAdapter = {
     }
 
     providers[providerKey] = {
-      name:
-        typeof existingProvider.name === "string"
-          ? existingProvider.name
-          : `${endpoint.name} (local)`,
+      ...existingProvider,
+      name: endpoint.name || "Local Inference",
       package:
         typeof existingProvider.package === "string"
           ? existingProvider.package
           : "@opencode/ai/providers/openai-compatible",
-      ...existingProvider,
       settings: existingSettings,
       models: modelsMap,
     };

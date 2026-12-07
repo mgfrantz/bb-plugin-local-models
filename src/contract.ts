@@ -9,7 +9,7 @@ export const endpointConfigSchema = z.object({
   name: z.string().trim().min(1).max(80),
   baseUrl: z.string().trim().min(1).max(256),
   apiKey: z.string().max(256).optional(),
-  defaultProviderKey: z.string().trim().min(1).max(64).default("local"),
+  defaultProviderKey: z.string().trim().min(1).max(64).default("local-inference"),
   enabled: z.boolean().default(true),
 });
 export type EndpointConfig = z.infer<typeof endpointConfigSchema>;
@@ -164,10 +164,10 @@ export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
   endpoints: [
     {
       id: "default-8000",
-      name: "Local (8000)",
+      name: "Local Inference",
       baseUrl: "http://127.0.0.1:8000/v1",
       apiKey: "local",
-      defaultProviderKey: "local",
+      defaultProviderKey: "local-inference",
       enabled: true,
     },
   ],

@@ -113,7 +113,7 @@ export const ompAdapter: AgentConfigAdapter = {
 
     for (const endpoint of endpoints) {
       const matchedKey = findMatchingProviderKey(providers, endpoint);
-      const effectiveKey = matchedKey ?? (endpoint.defaultProviderKey || "local");
+      const effectiveKey = endpoint.defaultProviderKey || "local-inference";
       const providerNode = matchedKey ? providers[matchedKey] : undefined;
       const configuredModels = isPlainObject(providerNode)
         ? readProviderModels(matchedKey!, providerNode)
@@ -158,10 +158,16 @@ export const ompAdapter: AgentConfigAdapter = {
       : {};
 
     const matchedKey = findMatchingProviderKey(providers, endpoint);
-    const providerKey = matchedKey ?? (endpoint.defaultProviderKey || "local");
-    const existingProvider = isPlainObject(providers[providerKey])
-      ? { ...(providers[providerKey] as Record<string, unknown>) }
+    const providerKey = endpoint.defaultProviderKey || "local-inference";
+    const sourceNode =
+      (matchedKey ? providers[matchedKey] : undefined) ?? providers[providerKey];
+    const existingProvider = isPlainObject(sourceNode)
+      ? { ...(sourceNode as Record<string, unknown>) }
       : {};
+
+    if (matchedKey && matchedKey !== providerKey) {
+      delete providers[matchedKey];
+    }
 
     const ompModels = models.map((model) => ({
       id: model.id,
@@ -173,10 +179,8 @@ export const ompAdapter: AgentConfigAdapter = {
     }));
 
     providers[providerKey] = {
-      baseUrl:
-        typeof existingProvider.baseUrl === "string"
-          ? existingProvider.baseUrl
-          : canonicalConfigBaseUrl(endpoint.baseUrl),
+      ...existingProvider,
+      baseUrl: canonicalConfigBaseUrl(endpoint.baseUrl),
       api:
         typeof existingProvider.api === "string"
           ? existingProvider.api
@@ -185,7 +189,6 @@ export const ompAdapter: AgentConfigAdapter = {
         typeof existingProvider.auth === "string"
           ? existingProvider.auth
           : "none",
-      ...existingProvider,
       models: ompModels,
     };
 

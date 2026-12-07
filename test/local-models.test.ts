@@ -214,10 +214,11 @@ describe("Agent config adapters & end-to-end sync", () => {
       probeOptions: { fetchImpl: mockFetch },
     });
 
-    // OpenCode and OMP are stale; Pi is already in sync.
-    expect(before.outOfSyncCount).toBe(2);
+    // All 3 are out of sync: OpenCode & OMP have stale models + legacy provider keys,
+    // and Pi has legacy provider key `qwen-local` -> `local-inference`.
+    expect(before.outOfSyncCount).toBe(3);
     expect(before.agents.find((a) => a.id === "opencode")?.inSync).toBe(false);
-    expect(before.agents.find((a) => a.id === "pi")?.inSync).toBe(true);
+    expect(before.agents.find((a) => a.id === "pi")?.inSync).toBe(false);
     expect(before.agents.find((a) => a.id === "omp")?.inSync).toBe(false);
 
     const applied = await applyModelsToAgents(
@@ -233,29 +234,33 @@ describe("Agent config adapters & end-to-end sync", () => {
     expect(applied.results.every((r) => r.ok)).toBe(true);
     expect(applied.state.outOfSyncCount).toBe(0);
 
-    // Verify OpenCode kept `tensorfold`, `policies`, and `other`, and replaced `models`
+    // Verify OpenCode migrated `tensorfold` -> `local-inference`, kept `policies` and `other`
     const opencodeAfter = JSON.parse(await readFile(opencodePath, "utf8"));
     expect(opencodeAfter.policies).toHaveLength(1);
     expect(opencodeAfter.providers.other.models.keepme.name).toBe("Keep Me");
-    expect(Object.keys(opencodeAfter.providers.tensorfold.models)).toEqual([
+    expect(opencodeAfter.providers.tensorfold).toBeUndefined();
+    expect(opencodeAfter.providers["local-inference"].name).toBe("Local Inference");
+    expect(Object.keys(opencodeAfter.providers["local-inference"].models)).toEqual([
       "Qwen/Qwen4-35B-A3B",
     ]);
-    expect(opencodeAfter.providers.tensorfold.models["Qwen/Qwen4-35B-A3B"].limit).toEqual({
+    expect(opencodeAfter.providers["local-inference"].models["Qwen/Qwen4-35B-A3B"].limit).toEqual({
       context: 65536,
       output: 32768,
     });
 
-    // Verify Pi kept `qwen-local`
+    // Verify Pi migrated `qwen-local` -> `local-inference`
     const piAfter = JSON.parse(await readFile(piPath, "utf8"));
-    expect(piAfter.providers["qwen-local"].name).toBe("Local Qwen (TensorFold)");
-    expect(piAfter.providers["qwen-local"].models).toHaveLength(1);
-    expect(piAfter.providers["qwen-local"].models[0].id).toBe("Qwen/Qwen4-35B-A3B");
+    expect(piAfter.providers["qwen-local"]).toBeUndefined();
+    expect(piAfter.providers["local-inference"].name).toBe("Local Inference");
+    expect(piAfter.providers["local-inference"].models).toHaveLength(1);
+    expect(piAfter.providers["local-inference"].models[0].id).toBe("Qwen/Qwen4-35B-A3B");
 
-    // Verify OMP kept `qwen-local` and valid YAML
+    // Verify OMP migrated `qwen-local` -> `local-inference` and wrote valid YAML
     const ompAfter = parseYaml(await readFile(ompPath, "utf8"));
-    expect(ompAfter.providers["qwen-local"].auth).toBe("none");
-    expect(ompAfter.providers["qwen-local"].models).toHaveLength(1);
-    expect(ompAfter.providers["qwen-local"].models[0]).toMatchObject({
+    expect(ompAfter.providers["qwen-local"]).toBeUndefined();
+    expect(ompAfter.providers["local-inference"].auth).toBe("none");
+    expect(ompAfter.providers["local-inference"].models).toHaveLength(1);
+    expect(ompAfter.providers["local-inference"].models[0]).toMatchObject({
       id: "Qwen/Qwen4-35B-A3B",
       contextWindow: 65536,
       maxTokens: 32768,

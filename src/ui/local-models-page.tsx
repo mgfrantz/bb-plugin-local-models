@@ -103,7 +103,7 @@ export function LocalModelsPage() {
   // Add endpoint form state
   const [newEpName, setNewEpName] = useState("");
   const [newEpUrl, setNewEpUrl] = useState("");
-  const [newEpProviderKey, setNewEpProviderKey] = useState("local");
+  const [newEpProviderKey, setNewEpProviderKey] = useState("local-inference");
   const [newEpApiKey, setNewEpApiKey] = useState("local");
 
   const allRunningModels =
@@ -178,7 +178,7 @@ export function LocalModelsPage() {
     if (saved) {
       setNewEpName("");
       setNewEpUrl("");
-      setNewEpProviderKey("local");
+      setNewEpProviderKey("local-inference");
     }
   };
 
@@ -549,8 +549,9 @@ export function LocalModelsPage() {
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Agent Configs</CardTitle>
               <CardDescription>
-                Matches existing local providers by base URL (preserving your
-                provider keys) and replaces their model list on sync.
+                Syncs running models under each endpoint&apos;s provider key
+                (default <code>local-inference</code>) and migrates any legacy
+                provider pointing to the same URL.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2.5">
