@@ -9,6 +9,13 @@ import { buildLmStudioProbeUrl, buildModelsProbeUrl, canonicalConfigBaseUrl } fr
 interface RawOpenAiModel {
   id?: unknown;
   owned_by?: unknown;
+  /**
+   * SGLang (and newer vLLM) list LoRA adapters as their own ModelCard with
+   * `parent` pointing at the base model. Such adapters must be requested as
+   * `<parent>:<adapter>` (SGLang) — a bare adapter name silently runs the
+   * base model there — so the discovered id becomes the colon form.
+   */
+  parent?: unknown;
   max_model_len?: unknown;
   context_length?: unknown;
   context_window?: unknown;
@@ -38,6 +45,24 @@ export function formatDisplayName(modelId: string): string {
     : modelId;
   const cleaned = lastSegment.trim() || modelId.trim();
   return cleaned.endsWith("(local)") ? cleaned : `${cleaned} (local)`;
+}
+
+/**
+ * Resolve the id a client should send in the `model` field for a discovered
+ * model. LoRA adapters listed with a `parent` (SGLang multi-LoRA) must be
+ * requested as `<parent>:<adapter>`; anything else is requested as-is.
+ */
+export function resolveRequestModelId(bareId: string, parent: unknown): string {
+  if (typeof parent === "string" && parent.trim() !== "") {
+    const parentId = parent.trim();
+    // Some servers already advertise the colon form as the id; never
+    // double-prefix (`base:adapter` must not become `base:base:adapter`).
+    if (bareId === parentId || bareId.startsWith(`${parentId}:`)) {
+      return bareId;
+    }
+    return `${parentId}:${bareId}`;
+  }
+  return bareId;
 }
 
 function readPositiveInt(value: unknown): number | undefined {
@@ -89,10 +114,14 @@ export function parseDiscoveredModels(
 
     const apiContext = extractContextWindow(raw);
     const contextWindow = apiContext ?? defaults.defaultContextWindow;
+    const requestId = resolveRequestModelId(id, raw.parent);
 
     models.push({
-      id,
-      displayName: formatDisplayName(id),
+      id: requestId,
+      displayName:
+        requestId === id
+          ? formatDisplayName(id)
+          : `${id} (adapter)`,
       endpointId: endpoint.id,
       endpointName: endpoint.name,
       baseUrl,

@@ -1,10 +1,10 @@
-Keep your local LLM configs in sync across OpenCode, Pi, and OMP without editing three different JSON and YAML files every time you swap models.
+Keep your local LLM configs in sync across OpenCode, Pi, OMP, and Hermes without editing four different JSON and YAML files every time you swap models.
 
 ## What you get
 
 - A **Local Models** panel in the left sidebar showing every running model discovered from your local OpenAI-compatible endpoints (defaulting to `http://127.0.0.1:8000/v1`), along with context window, backend, and latency.
 - A live out-of-sync badge in the sidebar whenever an enabled agent config still points to a stale local model.
-- Single-click sync to apply the currently running model(s) to OpenCode (`~/.config/opencode/opencode.json`), Pi (`~/.pi/agent/models.json`), and OMP (`~/.omp/agent/models.yml`) at once, or per agent.
+- Single-click sync to apply the currently running model(s) to OpenCode (`~/.config/opencode/opencode.json`), Pi (`~/.pi/agent/models.json`), OMP (`~/.omp/agent/models.yml`), and Hermes (`~/.hermes/config.yaml`) at once, or per agent — including per-agent model allowlists and SGLang multi-LoRA adapter routing (`<base>:<adapter>` request ids).
 - Support for multiple configurable endpoints and ports (such as vLLM, SGLang, llama.cpp, LM Studio, or Ollama) plus optional per-model overrides for context window, max output tokens, reasoning, vision, and tool calling.
 - Full CLI support via `bb local-models status`, `bb local-models sync`, `bb local-models endpoints`, `bb local-models add-endpoint`, and `bb local-models remove-endpoint`.
 

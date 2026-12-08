@@ -159,6 +159,38 @@ export function LocalModelsPage() {
     });
   };
 
+  const [agentModelDrafts, setAgentModelDrafts] = useState<
+    Record<string, string>
+  >({});
+
+  const agentModelsValue = (agentId: string): string =>
+    agentModelDrafts[agentId] ??
+    (state?.config.agents[agentId]?.models?.join(", ") ?? "");
+
+  const handleSaveAgentModels = async (agentId: string) => {
+    if (!state || agentModelDrafts[agentId] === undefined) return;
+    const raw = agentModelDrafts[agentId]!;
+    setAgentModelDrafts((prev) => {
+      const next = { ...prev };
+      delete next[agentId];
+      return next;
+    });
+    const models = raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    await saveConfig({
+      ...state.config,
+      agents: {
+        ...state.config.agents,
+        [agentId]: {
+          ...state.config.agents[agentId],
+          models: models.length > 0 ? models : undefined,
+        },
+      },
+    });
+  };
+
   const handleAddEndpoint = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!state || !newEpUrl.trim()) return;
@@ -619,6 +651,30 @@ export function LocalModelsPage() {
                           </span>
                         ))}
                       </div>
+                      <div className="flex items-center gap-2">
+                        <span className="shrink-0 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                          Models
+                        </span>
+                        <Input
+                          className="h-7 flex-1 font-mono text-xs"
+                          placeholder="All running models (comma-separated to pin, e.g. Qwen/Qwen4-35B-A3B:opencode)"
+                          value={agentModelsValue(agent.id)}
+                          disabled={busy || !agent.enabled}
+                          onChange={(event) =>
+                            setAgentModelDrafts((prev) => ({
+                              ...prev,
+                              [agent.id]: event.target.value,
+                            }))
+                          }
+                          onBlur={() => void handleSaveAgentModels(agent.id)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void handleSaveAgentModels(agent.id);
+                            }
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center justify-end gap-2">
@@ -862,8 +918,8 @@ export function LocalModelsSettingsSection() {
       <p>
         Probes configured local OpenAI-compatible endpoints (default{" "}
         <code>http://127.0.0.1:8000/v1</code>) and syncs discovered models into{" "}
-        <strong>OpenCode</strong>, <strong>Pi</strong>, and{" "}
-        <strong>OMP</strong>.
+        <strong>OpenCode</strong>, <strong>Pi</strong>,{" "}
+        <strong>OMP</strong>, and <strong>Hermes</strong>.
       </p>
       {state && (
         <p className="text-xs">

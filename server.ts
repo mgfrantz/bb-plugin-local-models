@@ -6,6 +6,7 @@ import {
   rpcContract,
   type PluginConfig,
 } from "./src/contract.js";
+import { getAdapter, BUILT_IN_ADAPTERS } from "./src/adapters/registry.js";
 import { applyModelsToAgents, collectState } from "./src/sync.js";
 import { canonicalConfigBaseUrl } from "./src/url.js";
 
@@ -115,15 +116,20 @@ export default async function plugin(bb: BbPluginApi) {
   const usage = [
     "Usage:",
     "  bb local-models status [--json]",
-    "  bb local-models sync [--agent <id>] [--endpoint <id>] [--json]",
+    "  bb local-models sync [--agent <id>] [--endpoint <id>] [--model <id>] [--json]",
+    "  bb local-models agent <id> [--enable|--disable] [--config-path <path>] [--models <id,id,...>|--all-models] [--json]",
     "  bb local-models endpoints [--json]",
     "  bb local-models add-endpoint <url> [--name <name>] [--key <providerKey>] [--json]",
     "  bb local-models remove-endpoint <id> [--json]",
+    "",
+    "Agent ids: opencode, pi, omp, hermes. `--models` pins a persistent per-agent",
+    "model allowlist (matched against the full discovered id or the bare adapter",
+    "name); `--all-models` clears the allowlist so every running model syncs.",
   ].join("\n");
 
   bb.cli.register({
     name: "local-models",
-    summary: "Inspect running local models and sync them to OpenCode, Pi, and OMP",
+    summary: "Inspect running local models and sync them to OpenCode, Pi, OMP, and Hermes",
     commands: [
       {
         name: "status",
@@ -133,7 +139,15 @@ export default async function plugin(bb: BbPluginApi) {
       {
         name: "sync",
         summary: "Apply running local models to enabled agent configs",
-        usage: "bb local-models sync [--agent <id>] [--endpoint <id>] [--json]",
+        usage:
+          "bb local-models sync [--agent <id>] [--endpoint <id>] [--model <id>] [--json]",
+      },
+      {
+        name: "agent",
+        summary:
+          "Show or configure an agent (enable/disable, config path, model allowlist)",
+        usage:
+          "bb local-models agent <id> [--enable|--disable] [--config-path <path>] [--models <id,id,...>|--all-models] [--json]",
       },
       {
         name: "endpoints",
@@ -157,8 +171,10 @@ export default async function plugin(bb: BbPluginApi) {
       const [command, ...rest] = stripFlags(argv, [
         "--agent",
         "--endpoint",
+        "--model",
         "--name",
         "--key",
+        "--config-path",
       ]);
 
       const reply = (value: unknown, text: string) => ({
@@ -204,9 +220,11 @@ export default async function plugin(bb: BbPluginApi) {
           const config = await readConfig();
           const agentIds = parseFlagValues(argv, "--agent");
           const endpointIds = parseFlagValues(argv, "--endpoint");
+          const modelIds = parseFlagValues(argv, "--model");
           const response = await applyModelsToAgents(config, {
             agentIds: agentIds.length > 0 ? agentIds : undefined,
             endpointIds: endpointIds.length > 0 ? endpointIds : undefined,
+            modelIds: modelIds.length > 0 ? modelIds : undefined,
           });
           bb.realtime.publish(STATE_CHANGED_CHANNEL, {
             updatedAt: Date.now(),
@@ -225,6 +243,74 @@ export default async function plugin(bb: BbPluginApi) {
             exitCode: anyFailed ? 1 : 0,
             stdout: json ? JSON.stringify(response, null, 2) : lines.join("\n"),
           };
+        }
+
+        case "agent": {
+          const config = await readConfig();
+          const agentId = rest[0]?.trim();
+          if (!agentId) {
+            return { exitCode: 1, stderr: usage };
+          }
+          const adapter = getAdapter(agentId);
+          if (!adapter) {
+            return {
+              exitCode: 1,
+              stderr: `Unknown agent "${agentId}". Known agents: ${BUILT_IN_ADAPTERS.map((a) => a.id).join(", ")}.`,
+            };
+          }
+
+          const existing = config.agents[agentId] ?? { enabled: true };
+          let next: typeof existing = { ...existing };
+
+          const enable = argv.includes("--enable");
+          const disable = argv.includes("--disable");
+          if (enable && disable) {
+            return {
+              exitCode: 1,
+              stderr: "Use either --enable or --disable, not both.",
+            };
+          }
+          if (enable || disable) {
+            next.enabled = enable;
+          }
+
+          const configPath = parseSingleFlag(argv, "--config-path")?.trim();
+          if (configPath) {
+            next.configPath = configPath;
+          }
+
+          if (argv.includes("--all-models")) {
+            if (argv.includes("--models")) {
+              return {
+                exitCode: 1,
+                stderr: "Use either --models or --all-models, not both.",
+              };
+            }
+            next = { ...next, models: undefined };
+          } else if (argv.includes("--models")) {
+            const raw = parseSingleFlag(argv, "--models") ?? "";
+            next = {
+              ...next,
+              models: raw
+                .split(",")
+                .map((entry) => entry.trim())
+                .filter((entry) => entry !== ""),
+            };
+          }
+
+          const saved = await writeConfig({
+            ...config,
+            agents: { ...config.agents, [agentId]: next },
+          });
+          const state = await collectState(saved);
+          const agentStatus = state.agents.find((a) => a.id === agentId);
+          const summary = agentStatus
+            ? `${agentStatus.name} [${agentStatus.enabled ? (agentStatus.inSync ? "in-sync" : "out-of-sync") : "disabled"}] (${agentStatus.configPath}): ${agentStatus.syncSummary}`
+            : `${adapter.name} updated`;
+          return reply(
+            { agent: next, state },
+            `Updated ${adapter.name}: ${summary}`,
+          );
         }
 
         case "endpoints": {

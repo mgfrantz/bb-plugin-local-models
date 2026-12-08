@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { hermesAdapter } from "../src/adapters/hermes.js";
 import { ompAdapter } from "../src/adapters/omp.js";
 import { opencodeAdapter } from "../src/adapters/opencode.js";
 import { piAdapter } from "../src/adapters/pi.js";
@@ -100,6 +101,33 @@ describe("Model discovery parsing", () => {
     expect(models[0]?.contextWindow).toBe(8192);
     expect(models[0]?.maxTokens).toBe(4096);
     expect(formatDisplayName("org/MyModel")).toBe("MyModel (local)");
+  });
+
+  it("rewrites SGLang LoRA adapter cards to the parent:adapter request id", () => {
+    const endpoint = DEFAULT_PLUGIN_CONFIG.endpoints[0]!;
+    const models = parseDiscoveredModels(
+      {
+        object: "list",
+        data: [
+          { id: "Qwen/Qwen4-35B-A3B", owned_by: "sglang", max_model_len: 65536 },
+          {
+            id: "opencode",
+            owned_by: "sglang",
+            parent: "Qwen/Qwen4-35B-A3B",
+          },
+        ],
+      },
+      endpoint,
+      DEFAULT_PLUGIN_CONFIG.modelDefaults,
+    );
+
+    expect(models.map((m) => m.id)).toEqual([
+      "Qwen/Qwen4-35B-A3B",
+      "Qwen/Qwen4-35B-A3B:opencode",
+    ]);
+    expect(models[1]?.displayName).toBe("opencode (adapter)");
+    // Adapters inherit the default context window (their card has no context)
+    expect(models[1]?.contextWindow).toBe(65536);
   });
 });
 
@@ -403,5 +431,150 @@ describe("Agent config adapters & end-to-end sync", () => {
       contextWindow: 65536,
       maxTokens: 32768,
     });
+  });
+
+  it("matches Hermes providers by api URL, renames the key, fixes model.provider, and replaces models", async () => {
+    const dir = await makeTempDir();
+    const hermesPath = join(dir, "config.yaml");
+    await writeFile(
+      hermesPath,
+      [
+        "model:",
+        "  default: qwen3.8-flash-next",
+        "  provider: custom:vllm",
+        "  context_length: 262144",
+        "  api_key: dummy-not-needed",
+        "  base_url: http://localhost:8000/v1",
+        "providers:",
+        "  vllm:",
+        "    api: http://localhost:8000/v1",
+        "    name: vllm",
+        "    models:",
+        "      qwen3.8-flash-next: {}",
+        "    discover_models: false",
+        "    transport: chat_completions",
+        "custom_providers: []",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [
+            {
+              id: "Qwen/Qwen4-35B-A3B",
+              owned_by: "sglang",
+              max_model_len: 65536,
+            },
+            {
+              id: "Qwen/Qwen4-35B-A3B:qwen4-opencode",
+              owned_by: "sglang",
+              parent: "Qwen/Qwen4-35B-A3B",
+              max_model_len: 65536,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const config: PluginConfig = {
+      ...DEFAULT_PLUGIN_CONFIG,
+      agents: { hermes: { enabled: true, configPath: hermesPath } },
+    };
+
+    const before = await collectState(config, {
+      adapters: [hermesAdapter],
+      probeOptions: { fetchImpl: mockFetch },
+    });
+    expect(before.outOfSyncCount).toBe(1);
+    const hermesMatch = before.agents[0]!.endpointMatches[0]!;
+    expect(hermesMatch.matchedProviderKey).toBe("vllm");
+    expect(hermesMatch.configuredModels.map((m) => m.id)).toEqual([
+      "qwen3.8-flash-next",
+    ]);
+
+    const applied = await applyModelsToAgents(
+      config,
+      {},
+      { adapters: [hermesAdapter], probeOptions: { fetchImpl: mockFetch } },
+    );
+    expect(applied.results).toHaveLength(1);
+    expect(applied.results[0]!.ok).toBe(true);
+    expect(applied.state.outOfSyncCount).toBe(0);
+
+    const after = parseYaml(await readFile(hermesPath, "utf8"));
+    // Renamed provider key with the model.provider reference kept valid
+    expect(after.providers.vllm).toBeUndefined();
+    expect(after.providers["local-inference"].api).toBe("http://127.0.0.1:8000/v1");
+    expect(after.providers["local-inference"].name).toBe("vllm");
+    expect(after.providers["local-inference"].transport).toBe("chat_completions");
+    expect(after.providers["local-inference"].discover_models).toBe(false);
+    expect(after.providers["local-inference"].models).toEqual({
+      "Qwen/Qwen4-35B-A3B": {},
+      "Qwen/Qwen4-35B-A3B:qwen4-opencode": {},
+    });
+    expect(after.model.provider).toBe("custom:local-inference");
+    // Unrelated top-level content is preserved
+    expect(after.model.default).toBe("qwen3.8-flash-next");
+    expect(after.model.context_length).toBe(262144);
+    expect(after.custom_providers).toEqual([]);
+  });
+
+  it("honors per-agent model allowlists when syncing and when checking sync state", async () => {
+    const dir = await makeTempDir();
+    const opencodePath = join(dir, "opencode.json");
+    const ompPath = join(dir, "models.yml");
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [
+            { id: "Qwen/Qwen4-35B-A3B", owned_by: "sglang", max_model_len: 65536 },
+            { id: "opencode", owned_by: "sglang", parent: "Qwen/Qwen4-35B-A3B" },
+            { id: "pi", owned_by: "sglang", parent: "Qwen/Qwen4-35B-A3B" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const config: PluginConfig = {
+      ...DEFAULT_PLUGIN_CONFIG,
+      agents: {
+        // Bare adapter name in the allowlist; omp has no allowlist.
+        opencode: { enabled: true, configPath: opencodePath, models: ["opencode"] },
+        omp: { enabled: true, configPath: ompPath },
+      },
+    };
+
+    const applied = await applyModelsToAgents(
+      config,
+      {},
+      { adapters: [opencodeAdapter, ompAdapter], probeOptions: { fetchImpl: mockFetch } },
+    );
+    expect(applied.results).toHaveLength(2);
+    expect(applied.results.every((r) => r.ok)).toBe(true);
+    expect(applied.state.outOfSyncCount).toBe(0);
+
+    // OpenCode got only its harness adapter (colon-form request id), not the
+    // base model or the pi adapter, and remains in sync while others run.
+    const opencodeAfter = JSON.parse(await readFile(opencodePath, "utf8"));
+    expect(Object.keys(opencodeAfter.providers["local-inference"].models)).toEqual([
+      "Qwen/Qwen4-35B-A3B:opencode",
+    ]);
+    expect(
+      applied.state.agents.find((a) => a.id === "opencode")?.inSync,
+    ).toBe(true);
+
+    // OMP (no allowlist) received every running model.
+    const ompAfter = parseYaml(await readFile(ompPath, "utf8"));
+    expect(ompAfter.providers["local-inference"].models.map((m: { id: string }) => m.id)).toEqual([
+      "Qwen/Qwen4-35B-A3B",
+      "Qwen/Qwen4-35B-A3B:opencode",
+      "Qwen/Qwen4-35B-A3B:pi",
+    ]);
   });
 });
