@@ -221,6 +221,29 @@ export const hermesAdapter: AgentConfigAdapter = {
       models: hermesModels,
     };
 
+    // Hermes' active selection lives in `model`. Replacing the provider's
+    // model list can leave `model.default` naming a model that no longer
+    // exists (and `model.context_length` sized for the old server), which
+    // makes Hermes fail to start a chat. Retarget the selection to a synced
+    // model only when the old default has actually gone away.
+    if (isPlainObject(root.model)) {
+      const modelNode: Record<string, unknown> = { ...root.model };
+      const currentDefault =
+        typeof modelNode.default === "string" ? modelNode.default : undefined;
+      if (currentDefault === undefined || !(currentDefault in hermesModels)) {
+        const fallback = models[0];
+        modelNode.default = fallback.id;
+        modelNode.context_length = fallback.contextWindow;
+        if ("base_url" in modelNode) {
+          modelNode.base_url = canonicalConfigBaseUrl(endpoint.baseUrl);
+        }
+        if ("max_tokens" in modelNode) {
+          modelNode.max_tokens = fallback.maxTokens;
+        }
+      }
+      root.model = modelNode;
+    }
+
     root.providers = providers;
     const serialized = stringifyYaml(root, { indent: 2 });
     await writeFileAtomic(resolvedPath, serialized);

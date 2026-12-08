@@ -517,9 +517,12 @@ describe("Agent config adapters & end-to-end sync", () => {
       "Qwen/Qwen4-35B-A3B:qwen4-opencode": {},
     });
     expect(after.model.provider).toBe("custom:local-inference");
+    // The old default model is gone, so the selection is retargeted to a
+    // synced model with that model's context length.
+    expect(after.model.default).toBe("Qwen/Qwen4-35B-A3B");
+    expect(after.model.context_length).toBe(65536);
+    expect(after.model.base_url).toBe("http://127.0.0.1:8000/v1");
     // Unrelated top-level content is preserved
-    expect(after.model.default).toBe("qwen3.8-flash-next");
-    expect(after.model.context_length).toBe(262144);
     expect(after.custom_providers).toEqual([]);
   });
 
