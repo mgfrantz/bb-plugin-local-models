@@ -1,3 +1,4 @@
+import { hermesAdapter } from "./hermes.js";
 import { ompAdapter } from "./omp.js";
 import { opencodeAdapter } from "./opencode.js";
 import { piAdapter } from "./pi.js";
@@ -12,6 +13,7 @@ export const BUILT_IN_ADAPTERS: readonly AgentConfigAdapter[] = [
   opencodeAdapter,
   piAdapter,
   ompAdapter,
+  hermesAdapter,
 ];
 
 export function getAdapter(id: string): AgentConfigAdapter | undefined {

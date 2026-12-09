@@ -34,6 +34,7 @@ function sameModelIdSet(
 function summarizeEndpointSync(
   endpointStatus: EndpointStatus,
   configured: ConfiguredModelSummary[],
+  running: DiscoveredModel[],
   matchedProviderKey: string | undefined,
   effectiveProviderKey: string,
 ): { inSync: boolean; syncSummary: string } {
@@ -43,17 +44,17 @@ function summarizeEndpointSync(
   if (!endpointStatus.online) {
     return { inSync: true, syncSummary: "Endpoint offline" };
   }
-  if (endpointStatus.models.length === 0) {
+  if (running.length === 0) {
     return { inSync: true, syncSummary: "No running models" };
   }
 
-  const runningIds = endpointStatus.models.map((m) => m.id);
+  const runningIds = running.map((m) => m.id);
   const configuredIds = configured.map((m) => m.id);
   const providerRenameNeeded =
     matchedProviderKey !== undefined &&
     matchedProviderKey !== effectiveProviderKey;
 
-  if (sameModelIdSet(configured, endpointStatus.models)) {
+  if (sameModelIdSet(configured, running)) {
     if (providerRenameNeeded) {
       return {
         inSync: false,
@@ -80,6 +81,33 @@ function summarizeEndpointSync(
       ? `${modelDiff} (provider ${matchedProviderKey} → ${effectiveProviderKey})`
       : modelDiff,
   };
+}
+
+/**
+ * Per-agent model allowlist (config.agents[agentId].models). Empty or absent
+ * means "sync every running model". Entries match either the full discovered
+ * id (`Qwen/Qwen4-35B-A3B:pi`) or the bare adapter name (`pi`).
+ */
+export function resolveAgentModelAllowlist(
+  config: PluginConfig,
+  agentId: string,
+): Set<string> {
+  const models = config.agents[agentId]?.models ?? [];
+  return new Set(
+    models
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== ""),
+  );
+}
+
+export function matchesModelAllowlist(
+  modelId: string,
+  allowlist: Set<string>,
+): boolean {
+  if (allowlist.size === 0) return true;
+  if (allowlist.has(modelId)) return true;
+  const bareId = modelId.slice(modelId.lastIndexOf(":") + 1);
+  return allowlist.has(bareId);
 }
 
 function resolveAgentConfig(
@@ -115,6 +143,7 @@ export async function collectState(
       );
       const readResult = await adapter.readState(configPath, config.endpoints);
 
+      const agentAllowlist = resolveAgentModelAllowlist(config, adapter.id);
       const endpointMatches: EndpointAgentMatch[] = endpointStatuses.map(
         (epStatus) => {
           const read = readResult.byEndpoint.get(epStatus.endpoint.id);
@@ -122,9 +151,13 @@ export async function collectState(
           const effectiveProviderKey =
             read?.effectiveProviderKey ??
             (epStatus.endpoint.defaultProviderKey || "local-inference");
+          const runningForAgent = epStatus.models.filter((model) =>
+            matchesModelAllowlist(model.id, agentAllowlist),
+          );
           const { inSync, syncSummary } = summarizeEndpointSync(
             epStatus,
             configuredModels,
+            runningForAgent,
             read?.matchedProviderKey,
             effectiveProviderKey,
           );
@@ -250,13 +283,20 @@ export async function applyModelsToAgents(
   const results: ApplyAgentResult[] = [];
 
   for (const epStatus of targetEndpoints) {
-    const selectedModels = epStatus.models
-      .filter((m) => modelFilter === null || modelFilter.has(m.id))
-      .map((m) => applyOverridesToModel(m, overrideMap));
-
-    if (selectedModels.length === 0) continue;
-
     for (const adapter of targetAdapters) {
+      const agentAllowlist = resolveAgentModelAllowlist(config, adapter.id);
+      const selectedModels = epStatus.models
+        .filter(
+          (m) =>
+            modelFilter === null ||
+            modelFilter.has(m.id) ||
+            modelFilter.has(m.id.slice(m.id.lastIndexOf(":") + 1)),
+        )
+        .filter((m) => matchesModelAllowlist(m.id, agentAllowlist))
+        .map((m) => applyOverridesToModel(m, overrideMap));
+
+      if (selectedModels.length === 0) continue;
+
       const { configPath } = resolveAgentConfig(adapter, config);
       try {
         const writeResult = await adapter.applyModels(

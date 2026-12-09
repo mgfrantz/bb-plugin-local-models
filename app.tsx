@@ -21,7 +21,7 @@ export default definePluginApp((app) => {
     id: "local-models-overview",
     title: "Local Models Sync",
     description:
-      "Configured local endpoints and agent adapters (OpenCode, Pi, OMP).",
+      "Configured local endpoints and agent adapters (OpenCode, Pi, OMP, Hermes).",
     component: LocalModelsSettingsSection,
   });
 });

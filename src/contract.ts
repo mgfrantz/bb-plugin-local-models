@@ -26,6 +26,12 @@ export type ModelDefaults = z.infer<typeof modelDefaultsSchema>;
 export const agentConfigOverrideSchema = z.object({
   enabled: z.boolean().default(true),
   configPath: z.string().trim().min(1).max(512).optional(),
+  /**
+   * Allowlist of model ids to sync for this agent. Omit or leave empty to
+   * sync every running model. Entries match either the full discovered id
+   * (e.g. `Qwen/Qwen4-35B-A3B:pi`) or the bare adapter name (`pi`).
+   */
+  models: z.array(z.string().trim().min(1).max(256)).max(64).optional(),
 });
 export type AgentConfigOverride = z.infer<typeof agentConfigOverrideSchema>;
 
