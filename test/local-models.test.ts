@@ -580,4 +580,106 @@ describe("Agent config adapters & end-to-end sync", () => {
       "Qwen/Qwen4-35B-A3B:pi",
     ]);
   });
+
+  it("reports stale configured models when the allowlist matches no running models", async () => {
+    const dir = await makeTempDir();
+    const opencodePath = join(dir, "opencode.json");
+    await writeFile(
+      opencodePath,
+      JSON.stringify(
+        {
+          providers: {
+            "local-inference": {
+              name: "Local Inference",
+              settings: { baseURL: "http://127.0.0.1:8000/v1" },
+              models: { "Qwen/Qwen4-35B-A3B:opencode": { name: "Stale adapter" } },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [{ id: "nemochonk-nano", owned_by: "sglang", max_model_len: 32768 }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const config: PluginConfig = {
+      ...DEFAULT_PLUGIN_CONFIG,
+      agents: {
+        opencode: { enabled: true, configPath: opencodePath, models: ["opencode"] },
+      },
+    };
+
+    const state = await collectState(config, {
+      adapters: [opencodeAdapter],
+      probeOptions: { fetchImpl: mockFetch },
+    });
+
+    expect(state.outOfSyncCount).toBe(1);
+    const agent = state.agents.find((a) => a.id === "opencode")!;
+    expect(agent.inSync).toBe(false);
+    expect(agent.syncSummary).toContain("Allowlist matches no running models");
+    expect(agent.syncSummary).toContain("Qwen/Qwen4-35B-A3B:opencode");
+    const match = agent.endpointMatches[0]!;
+    expect(match.inSync).toBe(false);
+    expect(match.syncSummary).toBe(
+      "Allowlist matches no running models; config has stale IDs: Qwen/Qwen4-35B-A3B:opencode",
+    );
+  });
+
+  it("reports no running models as in-sync when the allowlist matches none and config has no models", async () => {
+    const dir = await makeTempDir();
+    const opencodePath = join(dir, "opencode.json");
+    await writeFile(
+      opencodePath,
+      JSON.stringify(
+        {
+          providers: {
+            "local-inference": {
+              name: "Local Inference",
+              settings: { baseURL: "http://127.0.0.1:8000/v1" },
+              models: {},
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [{ id: "nemochonk-nano", owned_by: "sglang", max_model_len: 32768 }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const config: PluginConfig = {
+      ...DEFAULT_PLUGIN_CONFIG,
+      agents: {
+        opencode: { enabled: true, configPath: opencodePath, models: ["opencode"] },
+      },
+    };
+
+    const state = await collectState(config, {
+      adapters: [opencodeAdapter],
+      probeOptions: { fetchImpl: mockFetch },
+    });
+
+    expect(state.outOfSyncCount).toBe(0);
+    const agent = state.agents.find((a) => a.id === "opencode")!;
+    expect(agent.inSync).toBe(true);
+    expect(agent.endpointMatches[0]!.syncSummary).toBe("No running models");
+  });
 });
