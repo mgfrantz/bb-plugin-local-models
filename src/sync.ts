@@ -45,6 +45,16 @@ function summarizeEndpointSync(
     return { inSync: true, syncSummary: "Endpoint offline" };
   }
   if (running.length === 0) {
+    // The endpoint serves models, but the per-agent allowlist filtered all of
+    // them out. Stale configured models would otherwise be reported in-sync
+    // and never flagged for the user to update the allowlist.
+    if (endpointStatus.models.length > 0 && configured.length > 0) {
+      const configuredIds = configured.map((m) => m.id);
+      return {
+        inSync: false,
+        syncSummary: `Allowlist matches no running models; config has stale IDs: ${configuredIds.join(", ")}`,
+      };
+    }
     return { inSync: true, syncSummary: "No running models" };
   }
 
