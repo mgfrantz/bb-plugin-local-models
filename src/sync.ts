@@ -311,6 +311,7 @@ export async function applyModelsToAgents(
       if (selectedModels.length === 0) {
         let reason: string;
         let hint: string;
+        let action: "clear-allowlist" | undefined;
         if (allowlistModels.length === 0) {
           const match = currentState.agents
             .find((agent) => agent.id === adapter.id)
@@ -321,12 +322,13 @@ export async function applyModelsToAgents(
             staleIds.length > 0
               ? `Allowlist matches no running models; config has stale IDs: ${staleIds.join(", ")}`
               : `Allowlist matches no running models (running: ${runningIds.join(", ")})`;
-          hint = `Clear the allowlist with "bb local-models agent ${adapter.id} --all-models", pin running models with "bb local-models agent ${adapter.id} --models <id,...>", or clear the Models field in the panel.`;
+          hint = `In the panel, click "Clear allowlist & sync" (or clear this agent's Models field), or run "bb local-models agent ${adapter.id} --all-models". To pin running models: "bb local-models agent ${adapter.id} --models <id,...>".`;
+          action = "clear-allowlist";
         } else {
           const allowedIds = allowlistModels.map((m) => m.id);
           const requestedIds = input.modelIds ?? [];
           reason = `Model filter matched no running models allowed for ${adapter.id} (allowed: ${allowedIds.join(", ")}; requested: ${requestedIds.join(", ")})`;
-          hint = `Omit --model to sync all allowed models, or adjust the allowlist with "bb local-models agent ${adapter.id} --models <id,...>".`;
+          hint = `Omit --model to sync all allowed models, or adjust this agent's Models field in the panel / "bb local-models agent ${adapter.id} --models <id,...>".`;
         }
         results.push({
           agentId: adapter.id,
@@ -340,6 +342,7 @@ export async function applyModelsToAgents(
           writtenModels: [],
           reason,
           hint,
+          ...(action ? { action } : {}),
         });
         continue;
       }

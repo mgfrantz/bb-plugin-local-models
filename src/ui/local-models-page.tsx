@@ -407,6 +407,24 @@ export function LocalModelsPage() {
                             {res.hint}
                           </div>
                         )}
+                        {res.action === "clear-allowlist" && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="mt-1 h-6 px-2 text-[11px]"
+                            disabled={
+                              busy ||
+                              allRunningModels.length === 0 ||
+                              !state?.agents.find((a) => a.id === res.agentId)
+                                ?.enabled
+                            }
+                            onClick={() =>
+                              void handleClearAgentAllowlist(res.agentId)
+                            }
+                          >
+                            Clear allowlist &amp; sync {res.agentName}
+                          </Button>
+                        )}
                       </div>
                     </li>
                   ))}

@@ -733,6 +733,7 @@ describe("Agent config adapters & end-to-end sync", () => {
       "config has stale IDs: Qwen/Qwen4-35B-A3B:opencode",
     );
     expect(result.hint).toContain("agent opencode --all-models");
+    expect(result.action).toBe("clear-allowlist");
     expect(await readFile(opencodePath, "utf8")).toBe(staleConfig);
     expect(applied.state.outOfSyncCount).toBe(1);
   });

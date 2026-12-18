@@ -148,6 +148,7 @@ export const applyAgentResultSchema = z.object({
   error: z.string().optional(),
   reason: z.string().optional(),
   hint: z.string().optional(),
+  action: z.enum(["clear-allowlist"]).optional(),
 });
 export type ApplyAgentResult = z.infer<typeof applyAgentResultSchema>;
 
