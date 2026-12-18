@@ -233,14 +233,33 @@ export default async function plugin(bb: BbPluginApi) {
           if (response.results.length === 0) {
             return reply(response, "No online local models to sync.");
           }
-          const lines = response.results.map((r) =>
-            r.ok
-              ? `[ok] ${r.agentName} (${r.providerKey}): ${r.writtenModels.join(", ")}`
-              : `[error] ${r.agentName}: ${r.error ?? "failed"}`,
-          );
-          const anyFailed = response.results.some((r) => !r.ok);
+          const lines: string[] = [];
+          for (const r of response.results) {
+            if (r.ok) {
+              lines.push(
+                `[ok] ${r.agentName} (${r.providerKey}): ${r.writtenModels.join(", ")}`,
+              );
+            } else if (r.status === "skipped") {
+              lines.push(
+                `[skipped] ${r.agentName} (${r.endpointName}): ${r.reason ?? "skipped"}`,
+              );
+              if (r.hint) lines.push(`    hint: ${r.hint}`);
+            } else {
+              lines.push(
+                `[error] ${r.agentName} (${r.endpointName}): ${r.error ?? "failed"}`,
+              );
+            }
+          }
+          const anyFailed = response.results.some((r) => r.status === "failed");
+          const anyWritten = response.results.some((r) => r.ok);
+          const anySkipped = response.results.some((r) => r.status === "skipped");
+          if (!anyWritten && anySkipped) {
+            lines.push(
+              "Nothing was written: every target agent-endpoint pair was skipped.",
+            );
+          }
           return {
-            exitCode: anyFailed ? 1 : 0,
+            exitCode: anyFailed || (!anyWritten && anySkipped) ? 1 : 0,
             stdout: json ? JSON.stringify(response, null, 2) : lines.join("\n"),
           };
         }

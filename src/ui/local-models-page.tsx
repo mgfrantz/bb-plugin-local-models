@@ -191,6 +191,28 @@ export function LocalModelsPage() {
     });
   };
 
+  const handleClearAgentAllowlist = async (agentId: string) => {
+    if (!state) return;
+    setAgentModelDrafts((prev) => {
+      const next = { ...prev };
+      delete next[agentId];
+      return next;
+    });
+    const saved = await saveConfig({
+      ...state.config,
+      agents: {
+        ...state.config.agents,
+        [agentId]: {
+          ...state.config.agents[agentId],
+          models: undefined,
+        },
+      },
+    });
+    if (saved) {
+      await handleApply({ agentIds: [agentId] });
+    }
+  };
+
   const handleAddEndpoint = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!state || !newEpUrl.trim()) return;
@@ -313,10 +335,23 @@ export function LocalModelsPage() {
             {lastResults && lastResults.length > 0 && (
               <div
                 role="status"
-                className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs"
+                className={cn(
+                  "rounded-md border px-3 py-2 text-xs",
+                  lastResults.some((res) => res.status === "skipped")
+                    ? "border-amber-500/40 bg-amber-500/10"
+                    : "border-border bg-muted/40",
+                )}
               >
                 <div className="flex items-center justify-between gap-2 font-medium text-foreground">
-                  <span>Last sync results</span>
+                  <span>
+                    Last sync results:{" "}
+                    {lastResults.filter((res) => res.status === "applied").length}{" "}
+                    applied,{" "}
+                    {lastResults.filter((res) => res.status === "skipped").length}{" "}
+                    skipped,{" "}
+                    {lastResults.filter((res) => res.status === "failed").length}{" "}
+                    failed
+                  </span>
                   <button
                     type="button"
                     className="text-muted-foreground hover:text-foreground"
@@ -325,32 +360,54 @@ export function LocalModelsPage() {
                     Dismiss
                   </button>
                 </div>
-                <ul className="mt-1.5 space-y-1 text-muted-foreground">
+                <ul className="mt-1.5 space-y-1.5 text-muted-foreground">
                   {lastResults.map((res) => (
                     <li
                       key={`${res.endpointId}-${res.agentId}`}
-                      className="flex items-center gap-2"
+                      className="flex items-start gap-2"
                     >
                       <Icon
-                        name={res.ok ? "Check" : "AlertCircle"}
+                        name={res.status === "applied" ? "Check" : "AlertCircle"}
                         className={cn(
-                          "size-3.5 shrink-0",
-                          res.ok ? "text-emerald-500" : "text-destructive",
+                          "mt-0.5 size-3.5 shrink-0",
+                          res.status === "applied"
+                            ? "text-emerald-500"
+                            : res.status === "skipped"
+                              ? "text-amber-500"
+                              : "text-destructive",
                         )}
                       />
-                      <span className="font-medium text-foreground">
-                        {res.agentName}
-                      </span>
-                      <span className="font-mono text-[11px]">
-                        ({res.providerKey})
-                      </span>
-                      {res.ok ? (
-                        <span className="truncate">
-                          → {res.writtenModels.join(", ")}
-                        </span>
-                      ) : (
-                        <span className="text-destructive">{res.error}</span>
-                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-medium text-foreground">
+                            {res.agentName}
+                          </span>
+                          <span className="font-mono text-[11px]">
+                            ({res.providerKey})
+                          </span>
+                          {res.status === "skipped" && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                              skipped
+                            </span>
+                          )}
+                          {res.status === "applied" ? (
+                            <span className="truncate">
+                              → {res.writtenModels.join(", ")}
+                            </span>
+                          ) : res.status === "skipped" ? (
+                            <span className="text-amber-700 dark:text-amber-300">
+                              {res.reason}
+                            </span>
+                          ) : (
+                            <span className="text-destructive">{res.error}</span>
+                          )}
+                        </div>
+                        {res.hint && (
+                          <div className="mt-0.5 text-[11px] text-muted-foreground">
+                            {res.hint}
+                          </div>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -674,6 +731,24 @@ export function LocalModelsPage() {
                             }
                           }}
                         />
+                        {(state.config.agents[agent.id]?.models?.length ?? 0) >
+                          0 && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 shrink-0 px-2 text-[11px]"
+                            disabled={
+                              busy ||
+                              !agent.enabled ||
+                              allRunningModels.length === 0
+                            }
+                            onClick={() =>
+                              void handleClearAgentAllowlist(agent.id)
+                            }
+                          >
+                            Clear allowlist &amp; sync
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </div>

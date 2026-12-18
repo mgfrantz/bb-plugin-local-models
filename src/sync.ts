@@ -294,20 +294,56 @@ export async function applyModelsToAgents(
 
   for (const epStatus of targetEndpoints) {
     for (const adapter of targetAdapters) {
+      const { configPath } = resolveAgentConfig(adapter, config);
       const agentAllowlist = resolveAgentModelAllowlist(config, adapter.id);
-      const selectedModels = epStatus.models
+      const allowlistModels = epStatus.models.filter((m) =>
+        matchesModelAllowlist(m.id, agentAllowlist),
+      );
+      const selectedModels = allowlistModels
         .filter(
           (m) =>
             modelFilter === null ||
             modelFilter.has(m.id) ||
             modelFilter.has(m.id.slice(m.id.lastIndexOf(":") + 1)),
         )
-        .filter((m) => matchesModelAllowlist(m.id, agentAllowlist))
         .map((m) => applyOverridesToModel(m, overrideMap));
 
-      if (selectedModels.length === 0) continue;
+      if (selectedModels.length === 0) {
+        let reason: string;
+        let hint: string;
+        if (allowlistModels.length === 0) {
+          const match = currentState.agents
+            .find((agent) => agent.id === adapter.id)
+            ?.endpointMatches.find((m) => m.endpointId === epStatus.endpoint.id);
+          const staleIds = (match?.configuredModels ?? []).map((m) => m.id);
+          const runningIds = epStatus.models.map((m) => m.id);
+          reason =
+            staleIds.length > 0
+              ? `Allowlist matches no running models; config has stale IDs: ${staleIds.join(", ")}`
+              : `Allowlist matches no running models (running: ${runningIds.join(", ")})`;
+          hint = `Clear the allowlist with "bb local-models agent ${adapter.id} --all-models", pin running models with "bb local-models agent ${adapter.id} --models <id,...>", or clear the Models field in the panel.`;
+        } else {
+          const allowedIds = allowlistModels.map((m) => m.id);
+          const requestedIds = input.modelIds ?? [];
+          reason = `Model filter matched no running models allowed for ${adapter.id} (allowed: ${allowedIds.join(", ")}; requested: ${requestedIds.join(", ")})`;
+          hint = `Omit --model to sync all allowed models, or adjust the allowlist with "bb local-models agent ${adapter.id} --models <id,...>".`;
+        }
+        results.push({
+          agentId: adapter.id,
+          agentName: adapter.name,
+          endpointId: epStatus.endpoint.id,
+          endpointName: epStatus.endpoint.name,
+          providerKey: epStatus.endpoint.defaultProviderKey || "local-inference",
+          configPath,
+          ok: false,
+          status: "skipped",
+          writtenModels: [],
+          reason,
+          hint,
+        });
+        continue;
+      }
 
-      const { configPath } = resolveAgentConfig(adapter, config);
       try {
         const writeResult = await adapter.applyModels(
           configPath,
@@ -322,6 +358,7 @@ export async function applyModelsToAgents(
           providerKey: writeResult.providerKey,
           configPath,
           ok: true,
+          status: "applied",
           writtenModels: writeResult.writtenModels,
         });
       } catch (error) {
@@ -333,6 +370,7 @@ export async function applyModelsToAgents(
           providerKey: epStatus.endpoint.defaultProviderKey || "local",
           configPath,
           ok: false,
+          status: "failed",
           writtenModels: [],
           error: error instanceof Error ? error.message : String(error),
         });

@@ -682,4 +682,123 @@ describe("Agent config adapters & end-to-end sync", () => {
     expect(agent.inSync).toBe(true);
     expect(agent.endpointMatches[0]!.syncSummary).toBe("No running models");
   });
+
+  it("reports skipped sync results with an actionable reason when the allowlist matches no running models", async () => {
+    const dir = await makeTempDir();
+    const opencodePath = join(dir, "opencode.json");
+    const staleConfig = JSON.stringify(
+      {
+        providers: {
+          "local-inference": {
+            name: "Local Inference",
+            settings: { baseURL: "http://127.0.0.1:8000/v1" },
+            models: { "Qwen/Qwen4-35B-A3B:opencode": { name: "Stale adapter" } },
+          },
+        },
+      },
+      null,
+      2,
+    );
+    await writeFile(opencodePath, staleConfig, "utf8");
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [{ id: "nemochonk-nano", owned_by: "sglang", max_model_len: 32768 }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const config: PluginConfig = {
+      ...DEFAULT_PLUGIN_CONFIG,
+      agents: {
+        opencode: { enabled: true, configPath: opencodePath, models: ["opencode"] },
+      },
+    };
+
+    const applied = await applyModelsToAgents(
+      config,
+      {},
+      { adapters: [opencodeAdapter], probeOptions: { fetchImpl: mockFetch } },
+    );
+
+    expect(applied.results).toHaveLength(1);
+    const result = applied.results[0]!;
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe("skipped");
+    expect(result.writtenModels).toEqual([]);
+    expect(result.reason).toContain("Allowlist matches no running models");
+    expect(result.reason).toContain(
+      "config has stale IDs: Qwen/Qwen4-35B-A3B:opencode",
+    );
+    expect(result.hint).toContain("agent opencode --all-models");
+    expect(await readFile(opencodePath, "utf8")).toBe(staleConfig);
+    expect(applied.state.outOfSyncCount).toBe(1);
+  });
+
+  it("writes all running models when the allowlist is explicitly empty", async () => {
+    const dir = await makeTempDir();
+    const opencodePath = join(dir, "opencode.json");
+    await writeFile(
+      opencodePath,
+      JSON.stringify(
+        {
+          providers: {
+            "local-inference": {
+              name: "Local Inference",
+              settings: { baseURL: "http://127.0.0.1:8000/v1" },
+              models: {},
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          object: "list",
+          data: [
+            { id: "Qwen/Qwen4-35B-A3B", owned_by: "sglang", max_model_len: 65536 },
+            { id: "opencode", owned_by: "sglang", parent: "Qwen/Qwen4-35B-A3B" },
+            { id: "pi", owned_by: "sglang", parent: "Qwen/Qwen4-35B-A3B" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const config: PluginConfig = {
+      ...DEFAULT_PLUGIN_CONFIG,
+      agents: {
+        opencode: { enabled: true, configPath: opencodePath, models: [] },
+      },
+    };
+
+    const applied = await applyModelsToAgents(
+      config,
+      {},
+      { adapters: [opencodeAdapter], probeOptions: { fetchImpl: mockFetch } },
+    );
+
+    expect(applied.results).toHaveLength(1);
+    const result = applied.results[0]!;
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe("applied");
+    expect(result.writtenModels).toEqual([
+      "Qwen/Qwen4-35B-A3B",
+      "Qwen/Qwen4-35B-A3B:opencode",
+      "Qwen/Qwen4-35B-A3B:pi",
+    ]);
+    const opencodeAfter = JSON.parse(await readFile(opencodePath, "utf8"));
+    expect(Object.keys(opencodeAfter.providers["local-inference"].models)).toEqual([
+      "Qwen/Qwen4-35B-A3B",
+      "Qwen/Qwen4-35B-A3B:opencode",
+      "Qwen/Qwen4-35B-A3B:pi",
+    ]);
+    expect(applied.state.outOfSyncCount).toBe(0);
+  });
 });
