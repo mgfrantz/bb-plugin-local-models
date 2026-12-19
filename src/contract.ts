@@ -132,6 +132,9 @@ export const applyInputSchema = z.object({
 });
 export type ApplyInput = z.infer<typeof applyInputSchema>;
 
+export const applyAgentStatusSchema = z.enum(["applied", "skipped", "failed"]);
+export type ApplyAgentStatus = z.infer<typeof applyAgentStatusSchema>;
+
 export const applyAgentResultSchema = z.object({
   agentId: z.string(),
   agentName: z.string(),
@@ -140,8 +143,12 @@ export const applyAgentResultSchema = z.object({
   providerKey: z.string(),
   configPath: z.string(),
   ok: z.boolean(),
+  status: applyAgentStatusSchema,
   writtenModels: z.array(z.string()),
   error: z.string().optional(),
+  reason: z.string().optional(),
+  hint: z.string().optional(),
+  action: z.enum(["clear-allowlist"]).optional(),
 });
 export type ApplyAgentResult = z.infer<typeof applyAgentResultSchema>;
 

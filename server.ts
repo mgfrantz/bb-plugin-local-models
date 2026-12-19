@@ -7,7 +7,7 @@ import {
   type PluginConfig,
 } from "./src/contract.js";
 import { getAdapter, BUILT_IN_ADAPTERS } from "./src/adapters/registry.js";
-import { applyModelsToAgents, collectState } from "./src/sync.js";
+import { applyModelsToAgents, clearAllModelAllowlists, collectState } from "./src/sync.js";
 import { canonicalConfigBaseUrl } from "./src/url.js";
 
 export { rpcContract } from "./src/contract.js";
@@ -118,6 +118,7 @@ export default async function plugin(bb: BbPluginApi) {
     "  bb local-models status [--json]",
     "  bb local-models sync [--agent <id>] [--endpoint <id>] [--model <id>] [--json]",
     "  bb local-models agent <id> [--enable|--disable] [--config-path <path>] [--models <id,id,...>|--all-models] [--json]",
+    "  bb local-models clear-allowlists [--json]",
     "  bb local-models endpoints [--json]",
     "  bb local-models add-endpoint <url> [--name <name>] [--key <providerKey>] [--json]",
     "  bb local-models remove-endpoint <id> [--json]",
@@ -125,6 +126,7 @@ export default async function plugin(bb: BbPluginApi) {
     "Agent ids: opencode, pi, omp, hermes. `--models` pins a persistent per-agent",
     "model allowlist (matched against the full discovered id or the bare adapter",
     "name); `--all-models` clears the allowlist so every running model syncs.",
+    "`clear-allowlists` clears every agent's allowlist at once (run `sync` to apply).",
   ].join("\n");
 
   bb.cli.register({
@@ -164,6 +166,11 @@ export default async function plugin(bb: BbPluginApi) {
         name: "remove-endpoint",
         summary: "Remove a configured endpoint by id",
         usage: "bb local-models remove-endpoint <id> [--json]",
+      },
+      {
+        name: "clear-allowlists",
+        summary: "Clear every agent's model allowlist (then run sync to apply)",
+        usage: "bb local-models clear-allowlists [--json]",
       },
     ],
     async run(argv) {
@@ -233,14 +240,33 @@ export default async function plugin(bb: BbPluginApi) {
           if (response.results.length === 0) {
             return reply(response, "No online local models to sync.");
           }
-          const lines = response.results.map((r) =>
-            r.ok
-              ? `[ok] ${r.agentName} (${r.providerKey}): ${r.writtenModels.join(", ")}`
-              : `[error] ${r.agentName}: ${r.error ?? "failed"}`,
-          );
-          const anyFailed = response.results.some((r) => !r.ok);
+          const lines: string[] = [];
+          for (const r of response.results) {
+            if (r.ok) {
+              lines.push(
+                `[ok] ${r.agentName} (${r.providerKey}): ${r.writtenModels.join(", ")}`,
+              );
+            } else if (r.status === "skipped") {
+              lines.push(
+                `[skipped] ${r.agentName} (${r.endpointName}): ${r.reason ?? "skipped"}`,
+              );
+              if (r.hint) lines.push(`    hint: ${r.hint}`);
+            } else {
+              lines.push(
+                `[error] ${r.agentName} (${r.endpointName}): ${r.error ?? "failed"}`,
+              );
+            }
+          }
+          const anyFailed = response.results.some((r) => r.status === "failed");
+          const anyWritten = response.results.some((r) => r.ok);
+          const anySkipped = response.results.some((r) => r.status === "skipped");
+          if (!anyWritten && anySkipped) {
+            lines.push(
+              "Nothing was written: every target agent-endpoint pair was skipped.",
+            );
+          }
           return {
-            exitCode: anyFailed ? 1 : 0,
+            exitCode: anyFailed || (!anyWritten && anySkipped) ? 1 : 0,
             stdout: json ? JSON.stringify(response, null, 2) : lines.join("\n"),
           };
         }
@@ -369,6 +395,21 @@ export default async function plugin(bb: BbPluginApi) {
           }
           await writeConfig({ ...config, endpoints: remaining });
           return reply({ removed: targetId }, `Removed endpoint ${targetId}.`);
+        }
+
+        case "clear-allowlists": {
+          const config = await readConfig();
+          const cleared = Object.entries(config.agents)
+            .filter(([, override]) => (override.models?.length ?? 0) > 0)
+            .map(([agentId]) => agentId);
+          if (cleared.length === 0) {
+            return reply({ cleared: [] }, "No agent has an allowlist to clear.");
+          }
+          const saved = await writeConfig(clearAllModelAllowlists(config));
+          return reply(
+            { cleared, config: saved },
+            `Cleared model allowlists for: ${cleared.join(", ")}. Run "bb local-models sync" to apply all running models.`,
+          );
         }
       }
 

@@ -120,6 +120,20 @@ export function matchesModelAllowlist(
   return allowlist.has(bareId);
 }
 
+/**
+ * Return a config with every agent's model allowlist (`models`) removed,
+ * preserving each override's other fields (enabled, configPath). Overrides
+ * left with no fields are dropped, which is equivalent to the defaults.
+ */
+export function clearAllModelAllowlists(config: PluginConfig): PluginConfig {
+  const agents: PluginConfig["agents"] = {};
+  for (const [agentId, override] of Object.entries(config.agents)) {
+    const { models: _models, ...rest } = override;
+    if (Object.keys(rest).length > 0) agents[agentId] = rest;
+  }
+  return { ...config, agents };
+}
+
 function resolveAgentConfig(
   adapter: AgentConfigAdapter,
   config: PluginConfig,
@@ -294,20 +308,59 @@ export async function applyModelsToAgents(
 
   for (const epStatus of targetEndpoints) {
     for (const adapter of targetAdapters) {
+      const { configPath } = resolveAgentConfig(adapter, config);
       const agentAllowlist = resolveAgentModelAllowlist(config, adapter.id);
-      const selectedModels = epStatus.models
+      const allowlistModels = epStatus.models.filter((m) =>
+        matchesModelAllowlist(m.id, agentAllowlist),
+      );
+      const selectedModels = allowlistModels
         .filter(
           (m) =>
             modelFilter === null ||
             modelFilter.has(m.id) ||
             modelFilter.has(m.id.slice(m.id.lastIndexOf(":") + 1)),
         )
-        .filter((m) => matchesModelAllowlist(m.id, agentAllowlist))
         .map((m) => applyOverridesToModel(m, overrideMap));
 
-      if (selectedModels.length === 0) continue;
+      if (selectedModels.length === 0) {
+        let reason: string;
+        let hint: string;
+        let action: "clear-allowlist" | undefined;
+        if (allowlistModels.length === 0) {
+          const match = currentState.agents
+            .find((agent) => agent.id === adapter.id)
+            ?.endpointMatches.find((m) => m.endpointId === epStatus.endpoint.id);
+          const staleIds = (match?.configuredModels ?? []).map((m) => m.id);
+          const runningIds = epStatus.models.map((m) => m.id);
+          reason =
+            staleIds.length > 0
+              ? `Allowlist matches no running models; config has stale IDs: ${staleIds.join(", ")}`
+              : `Allowlist matches no running models (running: ${runningIds.join(", ")})`;
+          hint = `In the panel, click "Clear allowlist & sync" (or clear this agent's Models field), or run "bb local-models agent ${adapter.id} --all-models". To pin running models: "bb local-models agent ${adapter.id} --models <id,...>".`;
+          action = "clear-allowlist";
+        } else {
+          const allowedIds = allowlistModels.map((m) => m.id);
+          const requestedIds = input.modelIds ?? [];
+          reason = `Model filter matched no running models allowed for ${adapter.id} (allowed: ${allowedIds.join(", ")}; requested: ${requestedIds.join(", ")})`;
+          hint = `Omit --model to sync all allowed models, or adjust this agent's Models field in the panel / "bb local-models agent ${adapter.id} --models <id,...>".`;
+        }
+        results.push({
+          agentId: adapter.id,
+          agentName: adapter.name,
+          endpointId: epStatus.endpoint.id,
+          endpointName: epStatus.endpoint.name,
+          providerKey: epStatus.endpoint.defaultProviderKey || "local-inference",
+          configPath,
+          ok: false,
+          status: "skipped",
+          writtenModels: [],
+          reason,
+          hint,
+          ...(action ? { action } : {}),
+        });
+        continue;
+      }
 
-      const { configPath } = resolveAgentConfig(adapter, config);
       try {
         const writeResult = await adapter.applyModels(
           configPath,
@@ -322,6 +375,7 @@ export async function applyModelsToAgents(
           providerKey: writeResult.providerKey,
           configPath,
           ok: true,
+          status: "applied",
           writtenModels: writeResult.writtenModels,
         });
       } catch (error) {
@@ -333,6 +387,7 @@ export async function applyModelsToAgents(
           providerKey: epStatus.endpoint.defaultProviderKey || "local",
           configPath,
           ok: false,
+          status: "failed",
           writtenModels: [],
           error: error instanceof Error ? error.message : String(error),
         });
