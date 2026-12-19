@@ -120,6 +120,20 @@ export function matchesModelAllowlist(
   return allowlist.has(bareId);
 }
 
+/**
+ * Return a config with every agent's model allowlist (`models`) removed,
+ * preserving each override's other fields (enabled, configPath). Overrides
+ * left with no fields are dropped, which is equivalent to the defaults.
+ */
+export function clearAllModelAllowlists(config: PluginConfig): PluginConfig {
+  const agents: PluginConfig["agents"] = {};
+  for (const [agentId, override] of Object.entries(config.agents)) {
+    const { models: _models, ...rest } = override;
+    if (Object.keys(rest).length > 0) agents[agentId] = rest;
+  }
+  return { ...config, agents };
+}
+
 function resolveAgentConfig(
   adapter: AgentConfigAdapter,
   config: PluginConfig,

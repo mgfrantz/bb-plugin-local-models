@@ -213,6 +213,24 @@ export function LocalModelsPage() {
     }
   };
 
+  // Clear every agent's allowlist in one config save, then sync all enabled
+  // agents (handleApply({}) targets enabled agents only). Unlike the
+  // per-agent button, disabled agents still lose their pin, so they get
+  // every running model when re-enabled and synced.
+  const handleClearAllAllowlists = async () => {
+    if (!state) return;
+    setAgentModelDrafts({});
+    const agents: Record<string, typeof state.config.agents[string]> = {};
+    for (const [agentId, override] of Object.entries(state.config.agents)) {
+      const { models: _models, ...rest } = override;
+      if (Object.keys(rest).length > 0) agents[agentId] = rest;
+    }
+    const saved = await saveConfig({ ...state.config, agents });
+    if (saved) {
+      await handleApply({});
+    }
+  };
+
   const handleAddEndpoint = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!state || !newEpUrl.trim()) return;
@@ -270,6 +288,10 @@ export function LocalModelsPage() {
   const onlineEndpoints = state?.endpoints.filter((ep) => ep.online) ?? [];
   const enabledAgentNames =
     state?.agents.filter((a) => a.enabled).map((a) => a.name) ?? [];
+  // An empty `models` array means "all models", same as no allowlist.
+  const allowlistedAgentCount = Object.values(state?.config.agents ?? {}).filter(
+    (override) => (override.models?.length ?? 0) > 0,
+  ).length;
 
   return (
     <div className="h-full min-h-0 flex-1 overflow-y-auto">
@@ -654,12 +676,34 @@ export function LocalModelsPage() {
         {state && (
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="text-base">Agent Configs</CardTitle>
-              <CardDescription>
-                Syncs running models under each endpoint&apos;s provider key
-                (default <code>local-inference</code>) and migrates any legacy
-                provider pointing to the same URL.
-              </CardDescription>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base">Agent Configs</CardTitle>
+                  <CardDescription>
+                    Syncs running models under each endpoint&apos;s provider key
+                    (default <code>local-inference</code>) and migrates any legacy
+                    provider pointing to the same URL. An agent&apos;s{" "}
+                    <strong>Models</strong> allowlist pins it to only the listed
+                    models — full ID (<code>Qwen/Qwen4-35B-A3B:pi</code>) or bare
+                    name after <code>:</code> (<code>pi</code>) — while a blank
+                    field syncs every running model.
+                  </CardDescription>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    busy ||
+                    allowlistedAgentCount === 0 ||
+                    allRunningModels.length === 0
+                  }
+                  onClick={() => void handleClearAllAllowlists()}
+                >
+                  <Icon name="Eraser" className="size-3.5" />
+                  Clear all allowlists &amp; sync
+                  {allowlistedAgentCount > 0 && ` (${allowlistedAgentCount})`}
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-2.5">
               {state.agents.map((agent) => (
